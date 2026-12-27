@@ -309,7 +309,7 @@ def analyze_book(
         "o": o_count,
         "min_depth": min_d if min_d is not None else 0,
         "max_depth": max_d if max_d is not None else 0,
-        "blake3": compute_blake3(path),
+        "blake3": "bID:" + compute_blake3(path),
     }
 
 
