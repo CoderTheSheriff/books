@@ -7,5 +7,5 @@ Here is a overview of the available books right now.
 <!-- BOOKS_TABLE_START -->
 | book | total | x | o | min_depth | max_depth |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| [`6-12plies_3x3_balanced_v1.utttn`](https://github.com/CoderTheSheriff/books/blob/master/6-12plies_3x3_balanced_v1.utttn) | 74836 | 36378 | 38458 | 4 | 19 |
+| [`6-12plies_3x3_balanced_v1.utttn`](https://github.com/official-quantumox/books/blob/master/6-12plies_3x3_balanced_v1.utttn) | 74836 | 36378 | 38458 | 4 | 19 |
 <!-- BOOKS_TABLE_END -->
