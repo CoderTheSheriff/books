@@ -1,0 +1,13 @@
+{
+  "books": [
+    {
+      "book": "6-12plies_3x3_balanced_v1.utttn",
+      "path": "6-12plies_3x3_balanced_v1.utttn",
+      "total": 74836,
+      "x": 36378,
+      "o": 38458,
+      "min_depth": 4,
+      "max_depth": 19
+    }
+  ]
+}
