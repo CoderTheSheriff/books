@@ -2,37 +2,41 @@
 import argparse
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 
 START_MARKER = "<!-- BOOKS_TABLE_START -->"
 END_MARKER = "<!-- BOOKS_TABLE_END -->"
 
 
-def load_books(json_path: Path) -> List[Dict[str, Any]]:
+def load_books(json_path: Path) -> Dict[str, Dict[str, Any]]:
     if not json_path.is_file():
-        return []
+        return {}
     data = json.loads(json_path.read_text(encoding="utf-8"))
-    if isinstance(data, dict) and isinstance(data.get("books"), list):
-        return data["books"]
-    if isinstance(data, list):
-        return data
-    return []
+    if isinstance(data, dict):
+        if isinstance(data.get("books"), list):
+            return {
+                str(e["book"]): e
+                for e in data["books"]
+                if isinstance(e, dict) and "book" in e
+            }
+        return {str(k): v for k, v in data.items() if isinstance(v, dict)}
+    return {}
 
 
-def render_table(books: List[Dict[str, Any]]) -> str:
+def render_table(books: Dict[str, Dict[str, Any]]) -> str:
     lines = [
         "| book | total | x | o | min_depth | max_depth |",
         "| :--- | ---: | ---: | ---: | ---: | ---: |",
     ]
-    for entry in sorted(books, key=lambda e: str(e.get("book", "")).lower()):
-        book = str(entry.get("book", ""))
+    for book_name in sorted(books.keys(), key=str.lower):
+        entry = books[book_name]
         total = int(entry.get("total", 0))
         x_cnt = int(entry.get("x", 0))
         o_cnt = int(entry.get("o", 0))
         min_d = int(entry.get("min_depth", 0))
         max_d = int(entry.get("max_depth", 0))
-        lines.append(f"| {book} | {total} | {x_cnt} | {o_cnt} | {min_d} | {max_d} |")
+        lines.append(f"| {book_name} | {total} | {x_cnt} | {o_cnt} | {min_d} | {max_d} |")
     return "\n".join(lines)
 
 

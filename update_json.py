@@ -4,6 +4,8 @@ import json
 import os
 import re
 import shlex
+import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +13,157 @@ from typing import Any, Dict, List, Optional, Tuple
 
 
 DEFAULT_JSON = "books.json"
+
+_B3_IV = (
+    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
+    0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+)
+_B3_MSG_PERM = (2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8)
+_B3_CHUNK_START = 1 << 0
+_B3_CHUNK_END = 1 << 1
+_B3_PARENT = 1 << 2
+_B3_ROOT = 1 << 3
+_B3_MASK32 = 0xFFFFFFFF
+
+
+def _rotr32(x: int, n: int) -> int:
+    return ((x >> n) | ((x << (32 - n)) & _B3_MASK32)) & _B3_MASK32
+
+
+def _b3_g(state: List[int], a: int, b: int, c: int, d: int, mx: int, my: int) -> None:
+    state[a] = (state[a] + state[b] + mx) & _B3_MASK32
+    state[d] = _rotr32(state[d] ^ state[a], 16)
+    state[c] = (state[c] + state[d]) & _B3_MASK32
+    state[b] = _rotr32(state[b] ^ state[c], 12)
+    state[a] = (state[a] + state[b] + my) & _B3_MASK32
+    state[d] = _rotr32(state[d] ^ state[a], 8)
+    state[c] = (state[c] + state[d]) & _B3_MASK32
+    state[b] = _rotr32(state[b] ^ state[c], 7)
+
+
+def _b3_compress(cv: List[int], block_words: List[int], counter: int, block_len: int, flags: int) -> List[int]:
+    state = [
+        cv[0], cv[1], cv[2], cv[3],
+        cv[4], cv[5], cv[6], cv[7],
+        _B3_IV[0], _B3_IV[1], _B3_IV[2], _B3_IV[3],
+        counter & _B3_MASK32,
+        (counter >> 32) & _B3_MASK32,
+        block_len & _B3_MASK32,
+        flags & _B3_MASK32,
+    ]
+    m = list(block_words)
+    for r in range(7):
+        _b3_g(state, 0, 4, 8, 12, m[0], m[1])
+        _b3_g(state, 1, 5, 9, 13, m[2], m[3])
+        _b3_g(state, 2, 6, 10, 14, m[4], m[5])
+        _b3_g(state, 3, 7, 11, 15, m[6], m[7])
+        _b3_g(state, 0, 5, 10, 15, m[8], m[9])
+        _b3_g(state, 1, 6, 11, 12, m[10], m[11])
+        _b3_g(state, 2, 7, 8, 13, m[12], m[13])
+        _b3_g(state, 3, 4, 9, 14, m[14], m[15])
+        if r < 6:
+            m = [m[i] for i in _B3_MSG_PERM]
+    for i in range(8):
+        state[i] ^= state[i + 8]
+        state[i + 8] ^= cv[i]
+    return state
+
+
+def _b3_words(block: bytes) -> List[int]:
+    if len(block) < 64:
+        block = block + b"\x00" * (64 - len(block))
+    return list(struct.unpack("<16I", block))
+
+
+def _b3_chunk_output(chunk: bytes, chunk_counter: int) -> Tuple[List[int], List[int], int, int, int]:
+    cv = list(_B3_IV)
+    if not chunk:
+        return cv, [0] * 16, chunk_counter, 0, _B3_CHUNK_START | _B3_CHUNK_END
+    offset = 0
+    n = len(chunk)
+    blocks_compressed = 0
+    while n - offset > 64:
+        block = chunk[offset:offset + 64]
+        flags = _B3_CHUNK_START if blocks_compressed == 0 else 0
+        out = _b3_compress(cv, _b3_words(block), chunk_counter, 64, flags)
+        cv = out[:8]
+        offset += 64
+        blocks_compressed += 1
+    last_block = chunk[offset:]
+    flags = _B3_CHUNK_END | (_B3_CHUNK_START if blocks_compressed == 0 else 0)
+    return cv, _b3_words(last_block), chunk_counter, len(last_block), flags
+
+
+def _b3_parent_output(left_cv: List[int], right_cv: List[int]) -> Tuple[List[int], List[int], int, int, int]:
+    return list(_B3_IV), left_cv + right_cv, 0, 64, _B3_PARENT
+
+
+def _blake3_pure_python_bytes(data: bytes) -> str:
+    cv_stack: List[List[int]] = []
+    chunk_counter = 0
+    pos = 0
+    n = len(data)
+    if n <= 1024:
+        cv, bw, ctr, blen, fl = _b3_chunk_output(data, 0)
+        words = _b3_compress(cv, bw, ctr, blen, fl | _B3_ROOT)[:8]
+        return struct.pack("<8I", *words).hex()
+    while n - pos > 1024:
+        chunk = data[pos:pos + 1024]
+        cv, bw, ctr, blen, fl = _b3_chunk_output(chunk, chunk_counter)
+        new_cv = _b3_compress(cv, bw, ctr, blen, fl)[:8]
+        chunk_counter += 1
+        total_chunks = chunk_counter
+        while (total_chunks & 1) == 0:
+            left_cv = cv_stack.pop()
+            p_cv, p_bw, p_ctr, p_blen, p_fl = _b3_parent_output(left_cv, new_cv)
+            new_cv = _b3_compress(p_cv, p_bw, p_ctr, p_blen, p_fl)[:8]
+            total_chunks >>= 1
+        cv_stack.append(new_cv)
+        pos += 1024
+    last_chunk = data[pos:]
+    cv, bw, ctr, blen, fl = _b3_chunk_output(last_chunk, chunk_counter)
+    cur_cv = _b3_compress(cv, bw, ctr, blen, fl)[:8]
+    while len(cv_stack) > 1:
+        left_cv = cv_stack.pop()
+        p_cv, p_bw, p_ctr, p_blen, p_fl = _b3_parent_output(left_cv, cur_cv)
+        cur_cv = _b3_compress(p_cv, p_bw, p_ctr, p_blen, p_fl)[:8]
+    left_cv = cv_stack.pop()
+    p_cv, p_bw, p_ctr, p_blen, p_fl = _b3_parent_output(left_cv, cur_cv)
+    words = _b3_compress(p_cv, p_bw, p_ctr, p_blen, p_fl | _B3_ROOT)[:8]
+    return struct.pack("<8I", *words).hex()
+
+
+def compute_blake3(path: Path) -> str:
+    try:
+        import blake3  # type: ignore
+
+        hasher = blake3.blake3()
+        with path.open("rb") as f:
+            while True:
+                buf = f.read(1024 * 1024)
+                if not buf:
+                    break
+                hasher.update(buf)
+        return hasher.hexdigest()
+    except ImportError:
+        pass
+
+    b3sum = shutil.which("b3sum")
+    if b3sum:
+        try:
+            res = subprocess.run(
+                [b3sum, "--no-names", str(path)],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            digest = res.stdout.strip().split()[0]
+            if len(digest) == 64:
+                return digest
+        except Exception:
+            pass
+
+    return _blake3_pure_python_bytes(path.read_bytes())
 
 
 def parse_utttn_line(line: str) -> Optional[Tuple[str, int, int]]:
@@ -151,13 +304,12 @@ def analyze_book(
             max_d = p_max
 
     return {
-        "book": path.name,
-        "path": path.as_posix(),
         "total": total,
         "x": x_count,
         "o": o_count,
         "min_depth": min_d if min_d is not None else 0,
         "max_depth": max_d if max_d is not None else 0,
+        "blake3": compute_blake3(path),
     }
 
 
@@ -197,22 +349,38 @@ def discover_all_utttn_files(repo_root: Path) -> List[Path]:
         for fname in sorted(files):
             if fname.endswith(".utttn"):
                 found.append(Path(root) / fname)
-    found.sort(key=lambda p: p.relative_to(repo_root).as_posix().lower())
+    found.sort(key=lambda p: p.name.lower())
     return found
 
 
-def load_existing_json(json_path: Path) -> List[Dict[str, Any]]:
+def load_existing_json(json_path: Path) -> Dict[str, Dict[str, Any]]:
     if not json_path.is_file():
-        return []
+        return {}
     try:
         data = json.loads(json_path.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and isinstance(data.get("books"), list):
-            return data["books"]
-        if isinstance(data, list):
-            return data
+        if isinstance(data, dict):
+            if isinstance(data.get("books"), list):
+                out: Dict[str, Dict[str, Any]] = {}
+                for entry in data["books"]:
+                    if isinstance(entry, dict) and "book" in entry:
+                        name = str(entry["book"])
+                        out[name] = {
+                            "total": int(entry.get("total", 0)),
+                            "x": int(entry.get("x", 0)),
+                            "o": int(entry.get("o", 0)),
+                            "min_depth": int(entry.get("min_depth", 0)),
+                            "max_depth": int(entry.get("max_depth", 0)),
+                            "blake3": str(entry.get("blake3", "")),
+                        }
+                return out
+            return {
+                str(k): v
+                for k, v in data.items()
+                if isinstance(v, dict)
+            }
     except Exception:
         pass
-    return []
+    return {}
 
 
 def main() -> int:
@@ -230,13 +398,9 @@ def main() -> int:
 
     repo_root = Path.cwd()
     json_path = Path(args.json_file)
-    existing = load_existing_json(json_path)
-    by_key: Dict[str, Dict[str, Any]] = {}
-    for entry in existing:
-        if isinstance(entry, dict) and "book" in entry:
-            key = str(entry.get("path") or entry["book"])
-            by_key[key] = entry
+    books_map = load_existing_json(json_path)
 
+    all_present_names = {p.name for p in discover_all_utttn_files(repo_root)}
     targets: List[Path] = []
     deleted_paths: List[Path] = []
 
@@ -255,19 +419,17 @@ def main() -> int:
         targets = discover_all_utttn_files(repo_root)
 
     for dp in deleted_paths:
-        rel = dp.relative_to(repo_root).as_posix() if dp.is_relative_to(repo_root) else dp.as_posix()
-        by_key.pop(rel, None)
-        by_key.pop(dp.name, None)
+        books_map.pop(dp.name, None)
 
-    for key in list(by_key.keys()):
-        if not (repo_root / key).is_file() and not Path(key).is_file():
-            by_key.pop(key, None)
+    if not args.files:
+        for name in list(books_map.keys()):
+            if name not in all_present_names:
+                books_map.pop(name, None)
 
     for fp in targets:
         if not fp.is_file():
             continue
-        rel_path = fp.relative_to(repo_root) if fp.is_relative_to(repo_root) else fp
-        entry = analyze_book(
+        books_map[fp.name] = analyze_book(
             fp,
             depth_unit=args.depth_unit,
             command_override=args.command,
@@ -275,13 +437,10 @@ def main() -> int:
             max_override=args.max_depth,
             interactive=not args.non_interactive,
         )
-        entry["path"] = rel_path.as_posix()
-        by_key[entry["path"]] = entry
 
-    books_list = sorted(by_key.values(), key=lambda e: str(e.get("book", "")).lower())
-    payload = {"books": books_list}
-    json_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    print(f"Updated {json_path} with {len(books_list)} book(s).")
+    ordered = {k: books_map[k] for k in sorted(books_map.keys(), key=str.lower)}
+    json_path.write_text(json.dumps(ordered, indent=4) + "\n", encoding="utf-8")
+    print(f"Updated {json_path} with {len(ordered)} book(s).")
     return 0
 
 

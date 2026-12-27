@@ -31,6 +31,9 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install blake3
+        run: pip install --quiet blake3
+
       - name: Update books.json
         run: python3 update_json.py --from-git --non-interactive
 
