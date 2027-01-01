@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 
 DEFAULT_JSON = "books.json"
+PLY_FILENAME_RE = re.compile(r"^(\d+)-(\d+)plies_.+\.utttn$", re.IGNORECASE)
 
 _B3_IV = (
     0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
@@ -24,6 +25,13 @@ _B3_CHUNK_END = 1 << 1
 _B3_PARENT = 1 << 2
 _B3_ROOT = 1 << 3
 _B3_MASK32 = 0xFFFFFFFF
+
+
+def parse_ply_range(filename: str) -> Optional[Tuple[int, int]]:
+    match = PLY_FILENAME_RE.match(Path(filename).name)
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2))
 
 
 def _rotr32(x: int, n: int) -> int:
@@ -285,6 +293,10 @@ def analyze_book(
                 min_d = d
             if max_d is None or d > max_d:
                 max_d = d
+
+    ply_range = parse_ply_range(path.name)
+    if ply_range is not None:
+        min_d, max_d = ply_range
 
     if command_override:
         cmd_depths = parse_depth_from_text(command_override)
