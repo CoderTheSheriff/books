@@ -18,3 +18,11 @@ For example: `6-12plies_3x3_balanced_v1.utttn`. The format types are:
 Learn more about UTTTN in the [U3P](https://github.com/CoderTheSheriff/u3p) documentation.
 
 Here is an overview of the books available right now.
+
+<!-- BOOKS_TABLE_START -->
+| book | total | x | o | min_depth | max_depth |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| [`10-20plies_4x4_balanced_v1.utttn`](https://github.com/CoderTheSheriff/books/blob/master/10-20plies_4x4_balanced_v1.utttn) | 0 | 0 | 0 | 10 | 20 |
+| [`10-20plies_4x4_balanced_v2.utttn`](https://github.com/CoderTheSheriff/books/blob/master/10-20plies_4x4_balanced_v2.utttn) | 0 | 0 | 0 | 10 | 20 |
+| [`6-12plies_3x3_balanced_v1.utttn`](https://github.com/CoderTheSheriff/books/blob/master/6-12plies_3x3_balanced_v1.utttn) | 74836 | 36378 | 38458 | 6 | 12 |
+<!-- BOOKS_TABLE_END -->
