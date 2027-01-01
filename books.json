@@ -1,4 +1,20 @@
 {
+    "10-20plies_4x4_balanced_v1.utttn": {
+        "total": 15986,
+        "x": 7374,
+        "o": 8612,
+        "min_depth": 10,
+        "max_depth": 19,
+        "blake3": "bID:34cfb167f549b6ab6cef61628c28adc148ec372743465cc19fc7ac4ba79f02b1"
+    },
+    "10-20plies_4x4_balanced_v2.utttn": {
+        "total": 47956,
+        "x": 22197,
+        "o": 25759,
+        "min_depth": 10,
+        "max_depth": 19,
+        "blake3": "bID:d2d44306deeeaa2acb4b32716d66da0f2cd78babda6994bff4d8d170d240dc79"
+    },
     "6-12plies_3x3_balanced_v1.utttn": {
         "total": 74836,
         "x": 36378,
